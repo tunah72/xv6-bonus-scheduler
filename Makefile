@@ -198,7 +198,10 @@ UPROGS=\
 	$U/_trace\
 	$U/_primes\
 	$U/_sysinfotest\
-
+	$U/_find\
+	$U/_xargs\
+	$U/_sleep\
+	$U/_uptime\
 
 ifeq ($(LAB),syscall)
 UPROGS += \
