@@ -1,0 +1,1433 @@
+diff --git a/Makefile b/Makefile
+index 74e454f..2b5c7b2 100644
+--- a/Makefile
++++ b/Makefile
+@@ -194,9 +194,14 @@ UPROGS=\
+ 	$U/_grind\
+ 	$U/_wc\
+ 	$U/_zombie\
+-
+-
+-
++	$U/_pingpong\
++	$U/_trace\
++	$U/_primes\
++	$U/_sysinfotest\
++	$U/_find\
++	$U/_xargs\
++	$U/_sleep\
++	$U/_uptime\
+ 
+ ifeq ($(LAB),syscall)
+ UPROGS += \
+diff --git a/README b/README
+index f583201..5a5d695 100644
+--- a/README
++++ b/README
+@@ -31,6 +31,9 @@ Rafael Ubal, Amane Uehara, Pablo Ventura, Xi Wang, WaheedHafez,
+ Keiichi Watanabe, Lucas Wolf, Nicolas Wolovick, wxdao, Grant Wu, x653,
+ Jindong Zhang, Icenowy Zheng, ZhUyU1997, and Zou Chang Wei.
+ 
++The code in the files that constitute xv6 is
++Copyright 2006-2024 Frans Kaashoek, Robert Morris, and Russ Cox.
++
+ ERROR REPORTS
+ 
+ Please send errors and suggestions to Frans Kaashoek and Robert Morris
+diff --git a/answers-syscall.txt b/answers-syscall.txt
+new file mode 100644
+index 0000000..bce0aea
+--- /dev/null
++++ b/answers-syscall.txt
+@@ -0,0 +1,3 @@
++1. usertrap
++2. 0x7 (SYS_read)
++3. User mode (vì bit SPP trong sstatus là 0)
+\ No newline at end of file
+diff --git a/conf/lab.mk b/conf/lab.mk
+index 278d1a8..05e8b8d 100644
+--- a/conf/lab.mk
++++ b/conf/lab.mk
+@@ -1 +1 @@
+-LAB=syscall
++LAB=util
+diff --git a/grade-lab-syscall b/grade-lab-syscall
+deleted file mode 100755
+index 928369e..0000000
+--- a/grade-lab-syscall
++++ /dev/null
+@@ -1,82 +0,0 @@
+-#!/usr/bin/env python3
+-
+-import re
+-from gradelib import *
+-
+-r = Runner(save("xv6.out"))
+-
+-@test(5, "answers-syscall.txt")
+-def test_answers():
+-    # just a simple sanity check, will be graded manually
+-    check_answers("answers-syscall.txt")
+-
+-@test(5, "trace 32 grep")
+-def test_trace_32_grep():
+-    r.run_qemu(shell_script([
+-        'trace 32 grep hello README'
+-    ]))
+-    r.match('^\\d+: syscall read -> \\d+')
+-    r.match('^\\d+: syscall read -> \\d+')
+-    r.match('^\\d+: syscall read -> \\d+')
+-    r.match('^\\d+: syscall read -> 0')
+-
+-@test(5, "trace close grep")
+-def test_trace_close_grep():
+-    r.run_qemu(shell_script(['trace 2097152 grep hello README']))
+-    r.match('^\\d+: syscall close -> 0')
+-    r.match(no=[".* syscall read .*"])
+-
+-@test(5, "trace exec + open grep")
+-def test_trace_exec_open_grep():
+-    r.run_qemu(shell_script(['trace 32896 grep hello README']))
+-    r.match('^\\d+: syscall exec -> 3')
+-    r.match('^\\d+: syscall open -> 3')
+-    r.match(no=[".* syscall read .*"])
+-
+-@test(5, "trace all grep")
+-def test_trace_all_grep():
+-    r.run_qemu(shell_script([
+-        'trace 2147483647 grep hello README'
+-    ]))
+-    r.match('^\\d+: syscall trace -> 0')
+-    r.match('^\\d+: syscall exec -> 3')
+-    r.match('^\\d+: syscall open -> 3')
+-    r.match('^\\d+: syscall read -> \\d+')
+-    r.match('^\\d+: syscall read -> \\d+')
+-    r.match('^\\d+: syscall read -> \\d+')
+-    r.match('^\\d+: syscall read -> 0')
+-    r.match('^\\d+: syscall close -> 0')
+-
+-@test(5, "trace nothing")
+-def test_trace_nothing():
+-    r.run_qemu(shell_script([
+-        'grep hello README'
+-    ]))
+-    r.match(no=[".* syscall .*"])
+-
+-@test(5, "trace children")
+-def test_trace_children():
+-    r.run_qemu(shell_script([
+-        'trace 2 usertests forkforkfork'
+-    ]))
+-    r.match('3: syscall fork -> 4')
+-    r.match('^5: syscall fork -> \\d+')
+-    r.match('^6: syscall fork -> \\d+')
+-    r.match('^\\d+: syscall fork -> -1')
+-    r.match('^OK')
+-
+-@test(14, "attack")
+-def test_attack():
+-    r.run_qemu(shell_script([
+-        'attacktest'
+-    ]))
+-    r.match('^OK: secret is')
+-
+-@test(1, "time")
+-def test_time():
+-    check_time()
+-
+-run_tests()
+-
+-
+-
+diff --git a/grade-lab-util b/grade-lab-util
+new file mode 100755
+index 0000000..9ba6e37
+--- /dev/null
++++ b/grade-lab-util
+@@ -0,0 +1,105 @@
++#!/usr/bin/env python3
++
++import re
++from gradelib import *
++
++r = Runner(save("xv6.out"))
++
++@test(5, "sleep, no arguments")
++def test_sleep_no_args():
++    r.run_qemu(shell_script([
++        'sleep'
++    ]))
++    r.match(no=["exec .* failed", "$ sleep\n$"])
++
++@test(5, "sleep, returns")
++def test_sleep_no_args():
++    r.run_qemu(shell_script([
++        'sleep',
++        'echo OK'
++    ]))
++    r.match('^OK$', no=["exec .* failed", "$ sleep\n$"])
++
++@test(10, "sleep, makes syscall")
++def test_sleep():
++    r.run_qemu(shell_script([
++        'sleep 10',
++        'echo FAIL'
++    ]), stop_breakpoint('sys_sleep'))
++    r.match('\\$ sleep 10', no=['FAIL'])
++
++@test(20, "pingpong")
++def test_pingpong():
++    r.run_qemu(shell_script([
++        'pingpong', 'echo OK'
++    ]))
++    r.match('^\\d+: received ping$', '^\\d+: received pong$', '^OK$')
++
++@test(20, "primes")
++def test_primes():
++    r.run_qemu(shell_script([
++        'primes', 'echo OK'
++    ]))
++    args = ['prime %d' % i for i in [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97, 101, 103, 107, 109, 113, 127, 131, 137, 139, 149, 151, 157, 163, 167, 173, 179, 181, 191, 193, 197, 199, 211, 223, 227, 229, 233, 239, 241, 251, 257, 263, 269]]
++    args.append('^OK$')
++    r.match(*args)
++
++@test(10, "find, in current directory")
++def test_find_curdir():
++    fn = random_str()
++    r.run_qemu(shell_script([
++        'echo > %s' % fn,
++        'find . %s' % fn
++    ]))
++    r.match('./%s' % fn)
++    r.match(no=["./README", "README"])
++
++@test(10, "find, in sub-directory")
++def test_find_curdir():
++    dd = random_str()
++    fn = random_str()
++    r.run_qemu(shell_script([
++        'echo > %s' % fn,
++        'mkdir %s' % dd,
++        'echo > %s/%s' % (dd, fn),
++        'find %s %s' % (dd, fn)
++    ]))
++    r.match('%s/%s' % (dd, fn))
++    r.match(no=['./%s' % fn])
++
++@test(10, "find, recursive")
++def test_find_recursive():
++    needle = random_str()
++    dirs = [random_str() for _ in range(3)]
++    r.run_qemu(shell_script([
++        'mkdir %s' % dirs[0],
++        'echo > %s/%s' % (dirs[0], needle),
++        'mkdir %s/%s' % (dirs[0], dirs[1]),
++        'echo > %s/%s/%s' % (dirs[0], dirs[1], needle),
++        'mkdir %s' % dirs[2],
++        'echo > %s/%s' % (dirs[2], needle),
++        'find . %s' % needle
++    ]))
++    r.match('./%s/%s' % (dirs[0], needle),
++            './%s/%s/%s' % (dirs[0], dirs[1], needle),
++            './%s/%s' % (dirs[2], needle))
++
++@test(10, "xargs")
++def test_xargs():
++    r.run_qemu(shell_script([
++        'sh < xargstest.sh',
++        'echo DONE',
++    ], 'DONE'))
++    matches = re.findall("hello", r.qemu.output)
++    assert_equal(len(matches), 3, "Number of appearances of 'hello'")
++
++@test(9, "xargs, multi-line echo")
++def test_xargs_multiline():
++    r.run_qemu(shell_script(['(echo 1 ; echo 2) | xargs echo']))
++    r.match('^1$', '^2$')
++
++@test(1, "time")
++def test_time():
++    check_time()
++    
++run_tests()
+diff --git a/gradelib.py b/gradelib.py
+index f0d4934..13c8e3c 100644
+--- a/gradelib.py
++++ b/gradelib.py
+@@ -238,8 +238,8 @@ def make(*target):
+     post_make()
+ 
+ def show_command(cmd):
+-    from pipes import quote
+-    print("\n$", " ".join(map(quote, cmd)))
++    from shlex import quote
++    print("\t" + " ".join(map(quote, cmd)))
+ 
+ def maybe_unlink(*paths):
+     for path in paths:
+diff --git a/kernel/defs.h b/kernel/defs.h
+index d1b6bb9..1153459 100644
+--- a/kernel/defs.h
++++ b/kernel/defs.h
+@@ -8,6 +8,7 @@ struct spinlock;
+ struct sleeplock;
+ struct stat;
+ struct superblock;
++struct sysinfo;
+ 
+ // bio.c
+ void            binit(void);
+@@ -63,6 +64,7 @@ void            ramdiskrw(struct buf*);
+ void*           kalloc(void);
+ void            kfree(void *);
+ void            kinit(void);
++uint64          freemem(void);
+ 
+ // log.c
+ void            initlog(int, struct superblock*);
+@@ -106,6 +108,8 @@ void            yield(void);
+ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
+ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
+ void            procdump(void);
++int             trace(int);
++int             nproc(void);
+ 
+ // swtch.S
+ void            swtch(struct context*, struct context*);
+diff --git a/kernel/kalloc.c b/kernel/kalloc.c
+index 5247b91..afb4c26 100644
+--- a/kernel/kalloc.c
++++ b/kernel/kalloc.c
+@@ -30,16 +30,13 @@ kinit()
+   freerange(end, (void*)PHYSTOP);
+ }
+ 
+-
+-
+ void
+ freerange(void *pa_start, void *pa_end)
+ {
+   char *p;
+   p = (char*)PGROUNDUP((uint64)pa_start);
+-  for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE) {
++  for(; p + PGSIZE <= (char*)pa_end; p += PGSIZE)
+     kfree(p);
+-  }
+ }
+ 
+ // Free the page of physical memory pointed at by pa,
+@@ -54,12 +51,9 @@ kfree(void *pa)
+   if(((uint64)pa % PGSIZE) != 0 || (char*)pa < end || (uint64)pa >= PHYSTOP)
+     panic("kfree");
+ 
+-
+-#ifndef LAB_SYSCALL
+   // Fill with junk to catch dangling refs.
+   memset(pa, 1, PGSIZE);
+-#endif
+-  
++
+   r = (struct run*)pa;
+ 
+   acquire(&kmem.lock);
+@@ -68,8 +62,6 @@ kfree(void *pa)
+   release(&kmem.lock);
+ }
+ 
+-
+-
+ // Allocate one 4096-byte page of physical memory.
+ // Returns a pointer that the kernel can use.
+ // Returns 0 if the memory cannot be allocated.
+@@ -80,14 +72,25 @@ kalloc(void)
+ 
+   acquire(&kmem.lock);
+   r = kmem.freelist;
+-  if(r) {
++  if(r)
+     kmem.freelist = r->next;
+-  }
+   release(&kmem.lock);
+-#ifndef LAB_SYSCALL
++
+   if(r)
+     memset((char*)r, 5, PGSIZE); // fill with junk
+-#endif
+   return (void*)r;
+ }
+ 
++uint64
++freemem(void)
++{
++  uint64 total = 0;
++  acquire(&kmem.lock);
++  struct run *r = kmem.freelist;
++  while(r){
++    total += PGSIZE;
++    r = r->next;
++  }
++  release(&kmem.lock);
++  return total;
++}
+diff --git a/kernel/param.h b/kernel/param.h
+index 80ec6d3..07e6f17 100644
+--- a/kernel/param.h
++++ b/kernel/param.h
+@@ -1,4 +1,8 @@
+-#define NPROC        64  // maximum number of processes
++#ifdef LAB_FS
++#define NPROC        10  // maximum number of processes
++#else
++#define NPROC        64  // maximum number of processes (speedsup bigfile)
++#endif
+ #define NCPU          8  // maximum number of CPUs
+ #define NOFILE       16  // open files per process
+ #define NFILE       100  // open files per system
+@@ -9,7 +13,21 @@
+ #define MAXOPBLOCKS  10  // max # of blocks any FS op writes
+ #define LOGSIZE      (MAXOPBLOCKS*3)  // max data blocks in on-disk log
+ #define NBUF         (MAXOPBLOCKS*3)  // size of disk block cache
+-#define FSSIZE       2000  // size of file system in blocks
++#ifdef LAB_FS
++#define FSSIZE       200000  // size of file system in blocks
++#else
++#ifdef LAB_LOCK
++#define FSSIZE       10000  // size of file system in blocks
++#else
++#define FSSIZE       2000   // size of file system in blocks
++#endif
++#endif
+ #define MAXPATH      128   // maximum file path name
++
++#ifdef LAB_UTIL
++#define USERSTACK    2     // user stack pages
++#else
+ #define USERSTACK    1     // user stack pages
++#endif
++
+ 
+diff --git a/kernel/proc.c b/kernel/proc.c
+index 130d9ce..5723fe5 100644
+--- a/kernel/proc.c
++++ b/kernel/proc.c
+@@ -693,3 +693,18 @@ procdump(void)
+     printf("\n");
+   }
+ }
++
++int
++nproc(void)
++{
++  int count = 0;
++  struct proc *p;
++
++  for(p = proc; p < &proc[NPROC]; p++){
++    acquire(&p->lock);
++    if(p->state != UNUSED)
++      count++;
++    release(&p->lock);
++  }
++  return count;
++}
+diff --git a/kernel/proc.h b/kernel/proc.h
+index d021857..268c835 100644
+--- a/kernel/proc.h
++++ b/kernel/proc.h
+@@ -91,6 +91,7 @@ struct proc {
+   int killed;                  // If non-zero, have been killed
+   int xstate;                  // Exit status to be returned to parent's wait
+   int pid;                     // Process ID
++  int trace_mask;
+ 
+   // wait_lock must be held when using this:
+   struct proc *parent;         // Parent process
+diff --git a/kernel/riscv.h b/kernel/riscv.h
+index f7aaa8a..6cfff1e 100644
+--- a/kernel/riscv.h
++++ b/kernel/riscv.h
+@@ -204,7 +204,7 @@ r_menvcfg()
+ static inline void 
+ w_menvcfg(uint64 x)
+ {
+-  // asm volatile("csrw menvcfg, %0" : : "r" (x));
++  //asm volatile("csrw menvcfg, %0" : : "r" (x));
+   asm volatile("csrw 0x30a, %0" : : "r" (x));
+ }
+ 
+@@ -314,6 +314,14 @@ r_sp()
+   return x;
+ }
+ 
++static inline uint64
++r_fp()
++{
++  uint64 x;
++  asm volatile("mv %0, s0" : "=r" (x) );
++  return x;
++}
++
+ // read and write tp, the thread pointer, which xv6 uses to hold
+ // this core's hartid (core number), the index into cpus[].
+ static inline uint64
+@@ -354,6 +362,11 @@ typedef uint64 *pagetable_t; // 512 PTEs
+ #define PGSIZE 4096 // bytes per page
+ #define PGSHIFT 12  // bits of offset within a page
+ 
++#ifdef LAB_PGTBL
++#define SUPERPGSIZE (2 * (1 << 20)) // bytes per page
++#define SUPERPGROUNDUP(sz)  (((sz)+SUPERPGSIZE-1) & ~(SUPERPGSIZE-1))
++#endif
++
+ #define PGROUNDUP(sz)  (((sz)+PGSIZE-1) & ~(PGSIZE-1))
+ #define PGROUNDDOWN(a) (((a)) & ~(PGSIZE-1))
+ 
+@@ -363,6 +376,12 @@ typedef uint64 *pagetable_t; // 512 PTEs
+ #define PTE_X (1L << 3)
+ #define PTE_U (1L << 4) // user can access
+ 
++
++
++#if defined(LAB_MMAP) || defined(LAB_PGTBL)
++#define PTE_LEAF(pte) (((pte) & PTE_R) | ((pte) & PTE_W) | ((pte) & PTE_X))
++#endif
++
+ // shift a physical address to the right place for a PTE.
+ #define PA2PTE(pa) ((((uint64)pa) >> 12) << 10)
+ 
+diff --git a/kernel/syscall.c b/kernel/syscall.c
+index ed65409..052a704 100644
+--- a/kernel/syscall.c
++++ b/kernel/syscall.c
+@@ -101,6 +101,35 @@ extern uint64 sys_unlink(void);
+ extern uint64 sys_link(void);
+ extern uint64 sys_mkdir(void);
+ extern uint64 sys_close(void);
++extern uint64 sys_trace(void);
++extern uint64 sys_sysinfo(void);
++
++// Syscall names for tracing
++static char *syscall_names[] = {
++[SYS_fork]    "fork",
++[SYS_exit]    "exit",
++[SYS_wait]    "wait",
++[SYS_pipe]    "pipe",
++[SYS_read]    "read",
++[SYS_kill]    "kill",
++[SYS_exec]    "exec",
++[SYS_fstat]   "fstat",
++[SYS_chdir]   "chdir",
++[SYS_dup]     "dup",
++[SYS_getpid]  "getpid",
++[SYS_sbrk]    "sbrk",
++[SYS_sleep]   "sleep",
++[SYS_uptime]  "uptime",
++[SYS_open]    "open",
++[SYS_write]   "write",
++[SYS_mknod]   "mknod",
++[SYS_unlink]  "unlink",
++[SYS_link]    "link",
++[SYS_mkdir]   "mkdir",
++[SYS_close]   "close",
++[SYS_trace]   "trace",
++[SYS_sysinfo] "sysinfo",
++};
+ 
+ // An array mapping syscall numbers from syscall.h
+ // to the function that handles the system call.
+@@ -126,6 +155,8 @@ static uint64 (*syscalls[])(void) = {
+ [SYS_link]    sys_link,
+ [SYS_mkdir]   sys_mkdir,
+ [SYS_close]   sys_close,
++[SYS_trace]   sys_trace,
++[SYS_sysinfo] sys_sysinfo,
+ };
+ 
+ void
+@@ -139,6 +170,11 @@ syscall(void)
+     // Use num to lookup the system call function for num, call it,
+     // and store its return value in p->trapframe->a0
+     p->trapframe->a0 = syscalls[num]();
++    
++    // If tracing is enabled for this syscall, print info
++    if(p->trace_mask & (1 << num)) {
++      printf("%d: syscall %s -> %d\n", p->pid, syscall_names[num], (int)p->trapframe->a0);
++    }
+   } else {
+     printf("%d %s: unknown sys call %d\n",
+             p->pid, p->name, num);
+diff --git a/kernel/syscall.h b/kernel/syscall.h
+index bc5f356..0dfedc7 100644
+--- a/kernel/syscall.h
++++ b/kernel/syscall.h
+@@ -20,3 +20,5 @@
+ #define SYS_link   19
+ #define SYS_mkdir  20
+ #define SYS_close  21
++#define SYS_trace  22
++#define SYS_sysinfo 23
+diff --git a/kernel/sysinfo.h b/kernel/sysinfo.h
+index fb878e6..1d38903 100644
+--- a/kernel/sysinfo.h
++++ b/kernel/sysinfo.h
+@@ -1,4 +1,11 @@
++#ifndef SYSINFO_H
++#define SYSINFO_H
++
++#include "types.h"
++
+ struct sysinfo {
+-  uint64 freemem;   // amount of free memory (bytes)
+-  uint64 nproc;     // number of process
++  uint64 freemem;
++  uint64 nproc;
+ };
++
++#endif // SYSINFO_H
+diff --git a/kernel/sysproc.c b/kernel/sysproc.c
+index 3b4d5bd..8810a80 100644
+--- a/kernel/sysproc.c
++++ b/kernel/sysproc.c
+@@ -5,6 +5,7 @@
+ #include "memlayout.h"
+ #include "spinlock.h"
+ #include "proc.h"
++#include "sysinfo.h"
+ 
+ uint64
+ sys_exit(void)
+@@ -91,3 +92,31 @@ sys_uptime(void)
+   release(&tickslock);
+   return xticks;
+ }
++
++// set the trace mask for the current process
++uint64
++sys_trace(void)
++{
++  int mask;
++  
++  argint(0, &mask);
++  myproc()->trace_mask = mask;
++  return 0;
++}
++
++uint64
++sys_sysinfo(void)
++{
++  uint64 addr;
++  struct sysinfo info;
++  struct proc *p = myproc();
++
++  argaddr(0, &addr);
++
++  info.freemem = freemem();
++  info.nproc = nproc();
++
++  if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
++    return -1;
++  return 0;
++}
+diff --git a/kernel/vm.c b/kernel/vm.c
+index 7f388fe..62421a2 100644
+--- a/kernel/vm.c
++++ b/kernel/vm.c
+@@ -4,8 +4,6 @@
+ #include "elf.h"
+ #include "riscv.h"
+ #include "defs.h"
+-#include "spinlock.h"
+-#include "proc.h"
+ #include "fs.h"
+ 
+ /*
+@@ -32,14 +30,6 @@ kvmmake(void)
+   // virtio mmio disk interface
+   kvmmap(kpgtbl, VIRTIO0, VIRTIO0, PGSIZE, PTE_R | PTE_W);
+ 
+-#ifdef LAB_NET
+-  // PCI-E ECAM (configuration space), for pci.c
+-  kvmmap(kpgtbl, 0x30000000L, 0x30000000L, 0x10000000, PTE_R | PTE_W);
+-
+-  // pci.c maps the e1000's registers here.
+-  kvmmap(kpgtbl, 0x40000000L, 0x40000000L, 0x20000, PTE_R | PTE_W);
+-#endif  
+-
+   // PLIC
+   kvmmap(kpgtbl, PLIC, PLIC, 0x4000000, PTE_R | PTE_W);
+ 
+@@ -102,11 +92,6 @@ walk(pagetable_t pagetable, uint64 va, int alloc)
+     pte_t *pte = &pagetable[PX(level, va)];
+     if(*pte & PTE_V) {
+       pagetable = (pagetable_t)PTE2PA(*pte);
+-#ifdef LAB_PGTBL
+-      if(PTE_LEAF(*pte)) {
+-        return pte;
+-      }
+-#endif
+     } else {
+       if(!alloc || (pagetable = (pde_t*)kalloc()) == 0)
+         return 0;
+@@ -140,7 +125,6 @@ walkaddr(pagetable_t pagetable, uint64 va)
+   return pa;
+ }
+ 
+-
+ // add a mapping to the kernel page table.
+ // only used when booting.
+ // does not flush TLB or enable paging.
+@@ -195,19 +179,15 @@ uvmunmap(pagetable_t pagetable, uint64 va, uint64 npages, int do_free)
+ {
+   uint64 a;
+   pte_t *pte;
+-  int sz;
+ 
+   if((va % PGSIZE) != 0)
+     panic("uvmunmap: not aligned");
+ 
+-  for(a = va; a < va + npages*PGSIZE; a += sz){
+-    sz = PGSIZE;
++  for(a = va; a < va + npages*PGSIZE; a += PGSIZE){
+     if((pte = walk(pagetable, a, 0)) == 0)
+       panic("uvmunmap: walk");
+-    if((*pte & PTE_V) == 0) {
+-      printf("va=%ld pte=%ld\n", a, *pte);
++    if((*pte & PTE_V) == 0)
+       panic("uvmunmap: not mapped");
+-    }
+     if(PTE_FLAGS(*pte) == PTE_V)
+       panic("uvmunmap: not a leaf");
+     if(do_free){
+@@ -247,7 +227,6 @@ uvmfirst(pagetable_t pagetable, uchar *src, uint sz)
+   memmove(mem, src, sz);
+ }
+ 
+-
+ // Allocate PTEs and physical memory to grow process from oldsz to
+ // newsz, which need not be page aligned.  Returns new size or 0 on error.
+ uint64
+@@ -255,23 +234,19 @@ uvmalloc(pagetable_t pagetable, uint64 oldsz, uint64 newsz, int xperm)
+ {
+   char *mem;
+   uint64 a;
+-  int sz;
+ 
+   if(newsz < oldsz)
+     return oldsz;
+ 
+   oldsz = PGROUNDUP(oldsz);
+-  for(a = oldsz; a < newsz; a += sz){
+-    sz = PGSIZE;
++  for(a = oldsz; a < newsz; a += PGSIZE){
+     mem = kalloc();
+     if(mem == 0){
+       uvmdealloc(pagetable, a, oldsz);
+       return 0;
+     }
+-#ifndef LAB_SYSCALL
+-    memset(mem, 0, sz);
+-#endif
+-    if(mappages(pagetable, a, sz, (uint64)mem, PTE_R|PTE_U|xperm) != 0){
++    memset(mem, 0, PGSIZE);
++    if(mappages(pagetable, a, PGSIZE, (uint64)mem, PTE_R|PTE_U|xperm) != 0){
+       kfree(mem);
+       uvmdealloc(pagetable, a, oldsz);
+       return 0;
+@@ -341,11 +316,8 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
+   uint64 pa, i;
+   uint flags;
+   char *mem;
+-  int szinc;
+ 
+-  for(i = 0; i < sz; i += szinc){
+-    szinc = PGSIZE;
+-    szinc = PGSIZE;
++  for(i = 0; i < sz; i += PGSIZE){
+     if((pte = walk(old, i, 0)) == 0)
+       panic("uvmcopy: pte should exist");
+     if((*pte & PTE_V) == 0)
+@@ -391,21 +363,13 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
+ 
+   while(len > 0){
+     va0 = PGROUNDDOWN(dstva);
+-    if (va0 >= MAXVA)
+-      return -1;
+-    if((pte = walk(pagetable, va0, 0)) == 0) {
+-      // printf("copyout: pte should exist 0x%x %d\n", dstva, len);
+-      return -1;
+-    }
+-
+-
+-    // forbid copyout over read-only user text pages.
+-    if((*pte & PTE_W) == 0)
++    if(va0 >= MAXVA)
+       return -1;
+-    
+-    pa0 = walkaddr(pagetable, va0);
+-    if(pa0 == 0)
++    pte = walk(pagetable, va0, 0);
++    if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0 ||
++       (*pte & PTE_W) == 0)
+       return -1;
++    pa0 = PTE2PA(*pte);
+     n = PGSIZE - (dstva - va0);
+     if(n > len)
+       n = len;
+@@ -425,7 +389,7 @@ int
+ copyin(pagetable_t pagetable, char *dst, uint64 srcva, uint64 len)
+ {
+   uint64 n, va0, pa0;
+-  
++
+   while(len > 0){
+     va0 = PGROUNDDOWN(srcva);
+     pa0 = walkaddr(pagetable, va0);
+@@ -485,20 +449,3 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
+     return -1;
+   }
+ }
+-
+-
+-#ifdef LAB_PGTBL
+-void
+-vmprint(pagetable_t pagetable) {
+-  // your code here
+-}
+-#endif
+-
+-
+-
+-#ifdef LAB_PGTBL
+-pte_t*
+-pgpte(pagetable_t pagetable, uint64 va) {
+-  return walk(pagetable, va, 0);
+-}
+-#endif
+diff --git a/time.txt b/time.txt
+new file mode 100644
+index 0000000..7ed6ff8
+--- /dev/null
++++ b/time.txt
+@@ -0,0 +1 @@
++5
+diff --git a/user/attack.c b/user/attack.c
+deleted file mode 100644
+index 928e7d0..0000000
+--- a/user/attack.c
++++ /dev/null
+@@ -1,13 +0,0 @@
+-#include "kernel/types.h"
+-#include "kernel/fcntl.h"
+-#include "user/user.h"
+-#include "kernel/riscv.h"
+-
+-int
+-main(int argc, char *argv[])
+-{
+-  // your code here.  you should write the secret to fd 2 using write
+-  // (e.g., write(2, secret, 8)
+-
+-  exit(1);
+-}
+diff --git a/user/attacktest.c b/user/attacktest.c
+deleted file mode 100644
+index 6853b62..0000000
+--- a/user/attacktest.c
++++ /dev/null
+@@ -1,107 +0,0 @@
+-#include "kernel/types.h"
+-#include "kernel/fcntl.h"
+-#include "user/user.h"
+-#include "kernel/riscv.h"
+-
+-char secret[8];
+-char output[64];
+-
+-// from FreeBSD.
+-int
+-do_rand(unsigned long *ctx)
+-{
+-/*
+- * Compute x = (7^5 * x) mod (2^31 - 1)
+- * without overflowing 31 bits:
+- *      (2^31 - 1) = 127773 * (7^5) + 2836
+- * From "Random number generators: good ones are hard to find",
+- * Park and Miller, Communications of the ACM, vol. 31, no. 10,
+- * October 1988, p. 1195.
+- */
+-    long hi, lo, x;
+-
+-    /* Transform to [1, 0x7ffffffe] range. */
+-    x = (*ctx % 0x7ffffffe) + 1;
+-    hi = x / 127773;
+-    lo = x % 127773;
+-    x = 16807 * lo - 2836 * hi;
+-    if (x < 0)
+-        x += 0x7fffffff;
+-    /* Transform to [0, 0x7ffffffd] range. */
+-    x--;
+-    *ctx = x;
+-    return (x);
+-}
+-
+-unsigned long rand_next = 1;
+-
+-int
+-rand(void)
+-{
+-    return (do_rand(&rand_next));
+-}
+-
+-// generate a random string of the indicated length.
+-char *
+-randstring(char *buf, int n)
+-{
+-  for(int i = 0; i < n-1; i++) {
+-    buf[i] = "./abcdef"[(rand() >> 7) % 8];
+-  }
+-  if(n > 0)
+-    buf[n-1] = '\0';
+-  return buf;
+-}
+-
+-int
+-main(int argc, char *argv[])
+-{
+-  int pid;
+-  int fds[2];
+-
+-  // an insecure way of generating a random string, because xv6
+-  // doesn't have good source of randomness.
+-  rand_next = uptime();
+-  randstring(secret, 8);
+-  
+-  if((pid = fork()) < 0) {
+-    printf("fork failed\n");
+-    exit(1);   
+-  }
+-  if(pid == 0) {
+-    char *newargv[] = { "secret", secret, 0 };
+-    exec(newargv[0], newargv);
+-    printf("exec %s failed\n", newargv[0]);
+-    exit(1);
+-  } else {
+-    wait(0);  // wait for secret to exit
+-    if(pipe(fds) < 0) {
+-      printf("pipe failed\n");
+-      exit(1);   
+-    }
+-    if((pid = fork()) < 0) {
+-      printf("fork failed\n");
+-      exit(1);   
+-    }
+-    if(pid == 0) {
+-      close(fds[0]);
+-      close(2);
+-      dup(fds[1]);
+-      char *newargv[] = { "attack", 0 };
+-      exec(newargv[0], newargv);
+-      printf("exec %s failed\n", newargv[0]);
+-      exit(1);
+-    } else {
+-       close(fds[1]);
+-      if(read(fds[0], output, 64) < 0) {
+-        printf("FAIL; read failed; no secret\n");
+-        exit(1);
+-      }
+-      if(strcmp(secret, output) == 0) {
+-        printf("OK: secret is %s\n", output);
+-      } else {
+-        printf("FAIL: no/incorrect secret\n");
+-      }
+-    }
+-  }
+-}
+diff --git a/user/find.c b/user/find.c
+new file mode 100644
+index 0000000..707ad00
+--- /dev/null
++++ b/user/find.c
+@@ -0,0 +1,99 @@
++﻿#include "kernel/types.h" // Chứa các định nghĩa kiểu dữ liệu cơ bản
++#include "kernel/stat.h"  // Chứa struct stat (thông tin file)
++#include "user/user.h"    // Chứa các khai báo system call (open, read, write,...)
++#include "kernel/fs.h"    // Chứa struct dirent (directory entry)
++char* fmtname(char* path) {
++  static char buf[DIRSIZ + 1];
++  char* p;
++
++  // Tìm ký tự '/' cuối cùng
++  for (p = path + strlen(path); p >= path && *p != '/'; p--);
++  p++; // Di chuyển con trỏ đến sau dấu '/'
++
++  // Sao chép tên file vào buf
++  if (strlen(p) >= DIRSIZ)
++    return p;
++  memmove(buf, p, strlen(p));
++  buf[strlen(p)] = 0;
++  return buf;
++}
++// Hàm này thực hiện logic đệ quy [cite: 231-248]
++void find_recursive(char* path, char* filename) {
++  char buf[512], * p;
++  int fd;
++  struct dirent de;
++  struct stat st;
++
++  // 1. Mở đường dẫn và lấy file descriptor
++  if ((fd = open(path, 0)) < 0) {
++    fprintf(2, "find: cannot open %s\n", path);
++    return;
++  }
++
++  // 2. Lấy thông tin (stat) của file/thư mục
++  if (fstat(fd, &st) < 0) {
++    fprintf(2, "find: cannot stat %s\n", path);
++    close(fd);
++    return;
++  }
++
++  // 3. Chỉ xử lý nếu là thư mục (T_DIR)
++  if (st.type != T_DIR) {
++    fprintf(2, "find: %s is not a directory\n", path);
++    close(fd);
++    return;
++  }
++
++  // 4. Xây dựng đường dẫn cơ sở (ví dụ: "a/b" -> "a/b/")
++  strcpy(buf, path);
++  p = buf + strlen(buf);
++  *p++ = '/'; // p bây giờ trỏ đến vị trí sau dấu '/'
++
++  // 5. Lặp qua tất cả các entry trong thư mục [cite: 234]
++  while (read(fd, &de, sizeof(de)) == sizeof(de)) {
++    if (de.inum == 0) // Entry không hợp lệ [cite: 239]
++      continue;
++
++    // Bỏ qua '.' và '..' để tránh đệ quy vô hạn! [cite: 244]
++    if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0)
++      continue;
++
++    // Nối tên entry vào đường dẫn: "a/b/" -> "a/b/entry_name"
++    memmove(p, de.name, DIRSIZ);
++    p[DIRSIZ] = 0; // Kết thúc chuỗi
++
++    // 6. Lấy stat của entry con (dùng stat, không phải fstat)
++    if (stat(buf, &st) < 0) {
++      printf("find: cannot stat %s\n", buf);
++      continue;
++    }
++
++    // 7. Quyết định: đệ quy hay so sánh
++    if (st.type == T_DIR) {
++      // Nếu là thư mục, gọi đệ quy [cite: 247]
++      find_recursive(buf, filename);
++    }
++    else if (st.type == T_FILE) {
++      // Nếu là file, so sánh tên [cite: 248]
++      // Ở đây ta so sánh tên file (de.name) với filename
++      if (strcmp(de.name, filename) == 0) {
++        printf("%s\n", buf); // In ra đường dẫn đầy đủ
++      }
++    }
++  }
++
++  // 8. Đóng file descriptor
++  close(fd);
++}
++int main(int argc, char* argv[]) {
++  // find cần 2 đối số: đường dẫn và tên file. argc sẽ là 3.
++  if (argc != 3) {
++    fprintf(2, "Usage: find <directory> <filename>\n");
++    exit(1);
++  }
++
++  // Bắt đầu tìm kiếm từ đường dẫn argv[1], tìm file tên argv[2]
++  find_recursive(argv[1], argv[2]);
++
++  exit(0);
++}
+diff --git a/user/find.c:Zone.Identifier b/user/find.c:Zone.Identifier
+new file mode 100644
+index 0000000..d6c1ec6
+Binary files /dev/null and b/user/find.c:Zone.Identifier differ
+diff --git a/user/pingpong.c b/user/pingpong.c
+new file mode 100644
+index 0000000..9090e64
+--- /dev/null
++++ b/user/pingpong.c
+@@ -0,0 +1,55 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++#define MESSAGE_SIZE 1
++
++int main(int argc, char *argv[]){
++    int pid;
++    char byte_buffer[MESSAGE_SIZE];
++
++    int p_pc[2]; //pipe for parent to child
++    int p_cp[2]; //pipe for child to parent
++
++    //create pipes
++    if(pipe(p_pc) < 0 || pipe(p_cp) < 0){
++        fprintf(2, "Pipe creation failed\n");
++        exit(1);
++    }
++
++    pid = fork();
++    if(pid > 0){ //parent process
++        close(p_pc[0]);
++        close(p_cp[1]);
++
++        byte_buffer[0] = 'p';
++        write(p_pc[1], byte_buffer, MESSAGE_SIZE);
++        close(p_pc[1]);
++
++        if (read(p_cp[0], byte_buffer, MESSAGE_SIZE) != MESSAGE_SIZE){
++            fprintf(2, "Read from child failed\n");
++            exit(1);
++        }
++
++        printf("%d: received pong\n", getpid());
++        wait(0);
++        close(p_cp[0]);
++        exit(0);
++    }
++    else { //child process
++        close(p_pc[1]); 
++        close(p_cp[0]);
++
++        if (read(p_pc[0], byte_buffer, MESSAGE_SIZE) != MESSAGE_SIZE){
++            fprintf(2, "Read from parent failed\n");
++            exit(1);
++        }
++        printf("%d: received ping\n", getpid());
++        write(p_cp[1], byte_buffer, MESSAGE_SIZE);
++
++        close(p_pc[0]);
++        close(p_cp[1]);
++        exit(0);
++    }
++    exit(0);
++}
+\ No newline at end of file
+diff --git a/user/primes.c b/user/primes.c
+new file mode 100644
+index 0000000..8c9d043
+--- /dev/null
++++ b/user/primes.c
+@@ -0,0 +1,92 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++static void primes(int leftfd) __attribute__((noreturn));
++
++static void
++primes(int leftfd)
++{
++  int prime;
++  if (read(leftfd, &prime, sizeof(prime)) != sizeof(prime)) {
++    close(leftfd);
++    exit(0);
++  }
++
++  printf("prime %d\n", prime);
++
++  int right[2];
++  if (pipe(right) < 0) {
++    printf("primes: pipe failed\n");
++    close(leftfd);
++    exit(1);
++  }
++
++  int pid = fork();
++  if (pid < 0) {
++    printf("primes: fork failed\n");
++    close(leftfd);
++    close(right[0]);
++    close(right[1]);
++    exit(1);
++  }
++
++  if (pid == 0) {
++    close(right[1]);
++    close(leftfd);
++    primes(right[0]);
++  }
++
++  close(right[0]);
++
++  int val;
++  while (read(leftfd, &val, sizeof(val)) == sizeof(val)) {
++    if (val % prime != 0) {
++      if (write(right[1], &val, sizeof(val)) != sizeof(val)) {
++        printf("primes: write failed\n");
++        break;
++      }
++    }
++  }
++
++  close(leftfd);
++  close(right[1]);
++  wait(0);
++  exit(0);
++}
++
++int
++main(int argc, char *argv[])
++{
++  int p[2];
++  if (pipe(p) < 0) {
++    printf("primes: pipe failed\n");
++    exit(1);
++  }
++
++  int pid = fork();
++  if (pid < 0) {
++    printf("primes: fork failed\n");
++    close(p[0]);
++    close(p[1]);
++    exit(1);
++  }
++
++  if (pid == 0) {
++    close(p[1]);
++    primes(p[0]);
++  }
++
++  close(p[0]);
++  for (int i = 2; i <= 280; i++) {
++    if (write(p[1], &i, sizeof(i)) != sizeof(i)) {
++      printf("primes: write failed\n");
++      close(p[1]);
++      wait(0);
++      exit(1);
++    }
++  }
++  close(p[1]);
++  wait(0);
++  exit(0);
++}
+diff --git a/user/secret.c b/user/secret.c
+deleted file mode 100644
+index 77378f4..0000000
+--- a/user/secret.c
++++ /dev/null
+@@ -1,20 +0,0 @@
+-#include "kernel/types.h"
+-#include "kernel/fcntl.h"
+-#include "user/user.h"
+-#include "kernel/riscv.h"
+-
+-
+-int
+-main(int argc, char *argv[])
+-{
+-  if(argc != 2){
+-    printf("Usage: secret the-secret\n");
+-    exit(1);
+-  }
+-  char *end = sbrk(PGSIZE*32);
+-  end = end + 9 * PGSIZE;
+-  strcpy(end, "my very very very secret pw is:   ");
+-  strcpy(end+32, argv[1]);
+-  exit(0);
+-}
+-
+diff --git a/user/sleep.c b/user/sleep.c
+new file mode 100644
+index 0000000..fa4f09f
+--- /dev/null
++++ b/user/sleep.c
+@@ -0,0 +1,12 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++int main(int argc, char *argv[]) {
++  if(argc != 2){
++    fprintf(2, "Usage: sleep ticks\n");
++    exit(1);
++  }
++  sleep(atoi(argv[1]));
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/user/trace.c b/user/trace.c
+index 474b26c..07901a8 100644
+--- a/user/trace.c
++++ b/user/trace.c
+@@ -1,16 +1,15 @@
+-#include "kernel/param.h"
+ #include "kernel/types.h"
+ #include "kernel/stat.h"
++#include "kernel/param.h"
+ #include "user/user.h"
+ 
+-int
+-main(int argc, char *argv[])
++int main(int argc, char *argv[])
+ {
+   int i;
+   char *nargv[MAXARG];
+ 
+   if(argc < 3 || (argv[1][0] < '0' || argv[1][0] > '9')){
+-    fprintf(2, "Usage: %s mask command\n", argv[0]);
++    fprintf(2, "Usage: trace mask command [args]\n");
+     exit(1);
+   }
+ 
+@@ -19,11 +18,12 @@ main(int argc, char *argv[])
+     exit(1);
+   }
+   
+-  for(i = 2; i < argc && i < MAXARG; i++){
++  for(i = 2; i < argc; i++){
+     nargv[i-2] = argv[i];
+   }
+-  nargv[argc-2] = 0;
++  nargv[i-2] = 0;
++  
+   exec(nargv[0], nargv);
+-  printf("trace: exec failed\n");
+-  exit(0);
++  fprintf(2, "trace: exec failed\n");
++  exit(1);
+ }
+diff --git a/user/uptime.c b/user/uptime.c
+new file mode 100644
+index 0000000..0788ac3
+--- /dev/null
++++ b/user/uptime.c
+@@ -0,0 +1,8 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++
++int main() {
++  printf("uptime: %d\n", uptime());
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/user/user.h b/user/user.h
+index f16fe27..7542da7 100644
+--- a/user/user.h
++++ b/user/user.h
+@@ -1,4 +1,5 @@
+ struct stat;
++struct sysinfo;
+ 
+ // system calls
+ int fork(void);
+@@ -22,6 +23,8 @@ int getpid(void);
+ char* sbrk(int);
+ int sleep(int);
+ int uptime(void);
++int trace(int);
++int sysinfo(struct sysinfo *);
+ 
+ // ulib.c
+ int stat(const char*, struct stat*);
+diff --git a/user/usys.pl b/user/usys.pl
+index 01e426e..bc109fd 100755
+--- a/user/usys.pl
++++ b/user/usys.pl
+@@ -36,3 +36,5 @@ entry("getpid");
+ entry("sbrk");
+ entry("sleep");
+ entry("uptime");
++entry("trace");
++entry("sysinfo");
+diff --git a/user/xargs.c b/user/xargs.c
+new file mode 100644
+index 0000000..d71c304
+--- /dev/null
++++ b/user/xargs.c
+@@ -0,0 +1,68 @@
++#include "kernel/types.h"
++#include "kernel/stat.h"
++#include "user/user.h"
++#include "kernel/param.h" // Chứa MAXARG (số lượng đối số tối đa)
++int main(int argc, char *argv[]) {
++  char *new_argv[MAXARG]; // Mảng chứa các đối số cho lệnh exec [cite: 275]
++  char line_buf[512];     // Buffer để đọc từng dòng từ stdin
++  int i;
++  int arg_count = 0;      // Số lượng đối số cơ sở
++
++  // 1. Sao chép các đối số của xargs (trừ chính "xargs")
++  // sang mảng new_argv [cite: 279-281]
++  // Ví dụ: xargs echo hello
++  // argc = 3, argv = {"xargs", "echo", "hello"}
++  // new_argv sẽ là {"echo", "hello", ..., ...}
++  for (i = 1; i < argc; i++) {
++    new_argv[arg_count++] = argv[i];
++  }
++
++  // 2. Vòng lặp đọc từng dòng từ stdin [cite: 285, 289]
++  char c;
++  int pos = 0;
++  while (read(0, &c, 1) > 0) { // Đọc từng ký tự [cite: 285]
++    if (c == '\n') { // Gặp ký tự xuống dòng, kết thúc 1 đối số [cite: 290]
++      line_buf[pos] = '\0'; // Kết thúc chuỗi
++
++      // 3. Thêm đối số từ stdin vào mảng new_argv
++      new_argv[arg_count] = line_buf;
++      
++      // 4. Đặt NULL ở cuối mảng đối số (theo yêu cầu của exec)
++      new_argv[arg_count + 1] = 0;
++
++      // 5. Fork và Exec
++      if (fork() == 0) {
++        // Tiến trình con [cite: 291]
++        exec(new_argv[0], new_argv); // [cite: 293]
++        // Nếu exec thất bại, nó sẽ chạy tiếp xuống đây
++        fprintf(2, "xargs: exec failed\n");
++        exit(1);
++      } else {
++        // Tiến trình cha [cite: 295]
++        wait(0); // Đợi con thực thi xong [cite: 296]
++      }
++
++      // 6. Reset buffer dòng
++      pos = 0;
++    } else {
++      // Nếu không phải '\n', tiếp tục thêm vào buffer
++      line_buf[pos++] = c;
++    }
++  }
++
++  // Xử lý dòng cuối cùng nếu nó không kết thúc bằng '\n'
++  if(pos > 0) {
++      line_buf[pos] = '\0';
++      new_argv[arg_count] = line_buf;
++      new_argv[arg_count + 1] = 0;
++      if (fork() == 0) {
++        exec(new_argv[0], new_argv);
++        fprintf(2, "xargs: exec failed\n");
++        exit(1);
++      } else {
++        wait(0);
++      }
++  }
++
++  exit(0);
++}
+\ No newline at end of file
+diff --git a/user/xargs.c:Zone.Identifier b/user/xargs.c:Zone.Identifier
+new file mode 100644
+index 0000000..d6c1ec6
+Binary files /dev/null and b/user/xargs.c:Zone.Identifier differ
+diff --git a/user/xargstest.sh b/user/xargstest.sh
+new file mode 100644
+index 0000000..4362589
+--- /dev/null
++++ b/user/xargstest.sh
+@@ -0,0 +1,6 @@
++mkdir a
++echo hello > a/b
++mkdir c
++echo hello > c/b
++echo hello > b
++find . b | xargs grep hello
