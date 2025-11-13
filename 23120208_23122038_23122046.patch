@@ -1,3 +1,886 @@
+diff --git a/23120208_23122038_23122046.patch b/23120208_23122038_23122046.patch
+new file mode 100644
+index 0000000..ed5aeec
+--- /dev/null
++++ b/23120208_23122038_23122046.patch
+@@ -0,0 +1,877 @@
++diff --git a/Makefile b/Makefile
++index 74e454f..2b5c7b2 100644
++--- a/Makefile
+++++ b/Makefile
++@@ -194,9 +194,14 @@ UPROGS=\
++ 	$U/_grind\
++ 	$U/_wc\
++ 	$U/_zombie\
++-
++-
++-
+++	$U/_pingpong\
+++	$U/_trace\
+++	$U/_primes\
+++	$U/_sysinfotest\
+++	$U/_find\
+++	$U/_xargs\
+++	$U/_sleep\
+++	$U/_uptime\
++ 
++ ifeq ($(LAB),syscall)
++ UPROGS += \
++diff --git a/answers-syscall.txt b/answers-syscall.txt
++new file mode 100644
++index 0000000..45d4a48
++--- /dev/null
+++++ b/answers-syscall.txt
++@@ -0,0 +1,3 @@
+++1. usertrap
+++2. 0x5 (SYS_read)
+++3. User mode (vì bit SPP trong sstatus là 0)
++\ No newline at end of file
++diff --git a/gradelib.py b/gradelib.py
++index f0d4934..13c8e3c 100644
++--- a/gradelib.py
+++++ b/gradelib.py
++@@ -238,8 +238,8 @@ def make(*target):
++     post_make()
++ 
++ def show_command(cmd):
++-    from pipes import quote
++-    print("\n$", " ".join(map(quote, cmd)))
+++    from shlex import quote
+++    print("\t" + " ".join(map(quote, cmd)))
++ 
++ def maybe_unlink(*paths):
++     for path in paths:
++diff --git a/kernel/defs.h b/kernel/defs.h
++index d1b6bb9..1153459 100644
++--- a/kernel/defs.h
+++++ b/kernel/defs.h
++@@ -8,6 +8,7 @@ struct spinlock;
++ struct sleeplock;
++ struct stat;
++ struct superblock;
+++struct sysinfo;
++ 
++ // bio.c
++ void            binit(void);
++@@ -63,6 +64,7 @@ void            ramdiskrw(struct buf*);
++ void*           kalloc(void);
++ void            kfree(void *);
++ void            kinit(void);
+++uint64          freemem(void);
++ 
++ // log.c
++ void            initlog(int, struct superblock*);
++@@ -106,6 +108,8 @@ void            yield(void);
++ int             either_copyout(int user_dst, uint64 dst, void *src, uint64 len);
++ int             either_copyin(void *dst, int user_src, uint64 src, uint64 len);
++ void            procdump(void);
+++int             trace(int);
+++int             nproc(void);
++ 
++ // swtch.S
++ void            swtch(struct context*, struct context*);
++diff --git a/kernel/kalloc.c b/kernel/kalloc.c
++index 0699e7e..afb4c26 100644
++--- a/kernel/kalloc.c
+++++ b/kernel/kalloc.c
++@@ -80,3 +80,17 @@ kalloc(void)
++     memset((char*)r, 5, PGSIZE); // fill with junk
++   return (void*)r;
++ }
+++
+++uint64
+++freemem(void)
+++{
+++  uint64 total = 0;
+++  acquire(&kmem.lock);
+++  struct run *r = kmem.freelist;
+++  while(r){
+++    total += PGSIZE;
+++    r = r->next;
+++  }
+++  release(&kmem.lock);
+++  return total;
+++}
++diff --git a/kernel/proc.c b/kernel/proc.c
++index 130d9ce..5723fe5 100644
++--- a/kernel/proc.c
+++++ b/kernel/proc.c
++@@ -693,3 +693,18 @@ procdump(void)
++     printf("\n");
++   }
++ }
+++
+++int
+++nproc(void)
+++{
+++  int count = 0;
+++  struct proc *p;
+++
+++  for(p = proc; p < &proc[NPROC]; p++){
+++    acquire(&p->lock);
+++    if(p->state != UNUSED)
+++      count++;
+++    release(&p->lock);
+++  }
+++  return count;
+++}
++diff --git a/kernel/proc.h b/kernel/proc.h
++index d021857..268c835 100644
++--- a/kernel/proc.h
+++++ b/kernel/proc.h
++@@ -91,6 +91,7 @@ struct proc {
++   int killed;                  // If non-zero, have been killed
++   int xstate;                  // Exit status to be returned to parent's wait
++   int pid;                     // Process ID
+++  int trace_mask;
++ 
++   // wait_lock must be held when using this:
++   struct proc *parent;         // Parent process
++diff --git a/kernel/syscall.c b/kernel/syscall.c
++index ed65409..052a704 100644
++--- a/kernel/syscall.c
+++++ b/kernel/syscall.c
++@@ -101,6 +101,35 @@ extern uint64 sys_unlink(void);
++ extern uint64 sys_link(void);
++ extern uint64 sys_mkdir(void);
++ extern uint64 sys_close(void);
+++extern uint64 sys_trace(void);
+++extern uint64 sys_sysinfo(void);
+++
+++// Syscall names for tracing
+++static char *syscall_names[] = {
+++[SYS_fork]    "fork",
+++[SYS_exit]    "exit",
+++[SYS_wait]    "wait",
+++[SYS_pipe]    "pipe",
+++[SYS_read]    "read",
+++[SYS_kill]    "kill",
+++[SYS_exec]    "exec",
+++[SYS_fstat]   "fstat",
+++[SYS_chdir]   "chdir",
+++[SYS_dup]     "dup",
+++[SYS_getpid]  "getpid",
+++[SYS_sbrk]    "sbrk",
+++[SYS_sleep]   "sleep",
+++[SYS_uptime]  "uptime",
+++[SYS_open]    "open",
+++[SYS_write]   "write",
+++[SYS_mknod]   "mknod",
+++[SYS_unlink]  "unlink",
+++[SYS_link]    "link",
+++[SYS_mkdir]   "mkdir",
+++[SYS_close]   "close",
+++[SYS_trace]   "trace",
+++[SYS_sysinfo] "sysinfo",
+++};
++ 
++ // An array mapping syscall numbers from syscall.h
++ // to the function that handles the system call.
++@@ -126,6 +155,8 @@ static uint64 (*syscalls[])(void) = {
++ [SYS_link]    sys_link,
++ [SYS_mkdir]   sys_mkdir,
++ [SYS_close]   sys_close,
+++[SYS_trace]   sys_trace,
+++[SYS_sysinfo] sys_sysinfo,
++ };
++ 
++ void
++@@ -139,6 +170,11 @@ syscall(void)
++     // Use num to lookup the system call function for num, call it,
++     // and store its return value in p->trapframe->a0
++     p->trapframe->a0 = syscalls[num]();
+++    
+++    // If tracing is enabled for this syscall, print info
+++    if(p->trace_mask & (1 << num)) {
+++      printf("%d: syscall %s -> %d\n", p->pid, syscall_names[num], (int)p->trapframe->a0);
+++    }
++   } else {
++     printf("%d %s: unknown sys call %d\n",
++             p->pid, p->name, num);
++diff --git a/kernel/syscall.h b/kernel/syscall.h
++index bc5f356..0dfedc7 100644
++--- a/kernel/syscall.h
+++++ b/kernel/syscall.h
++@@ -20,3 +20,5 @@
++ #define SYS_link   19
++ #define SYS_mkdir  20
++ #define SYS_close  21
+++#define SYS_trace  22
+++#define SYS_sysinfo 23
++diff --git a/kernel/sysinfo.h b/kernel/sysinfo.h
++new file mode 100644
++index 0000000..1d38903
++--- /dev/null
+++++ b/kernel/sysinfo.h
++@@ -0,0 +1,11 @@
+++#ifndef SYSINFO_H
+++#define SYSINFO_H
+++
+++#include "types.h"
+++
+++struct sysinfo {
+++  uint64 freemem;
+++  uint64 nproc;
+++};
+++
+++#endif // SYSINFO_H
++diff --git a/kernel/sysproc.c b/kernel/sysproc.c
++index 3b4d5bd..8810a80 100644
++--- a/kernel/sysproc.c
+++++ b/kernel/sysproc.c
++@@ -5,6 +5,7 @@
++ #include "memlayout.h"
++ #include "spinlock.h"
++ #include "proc.h"
+++#include "sysinfo.h"
++ 
++ uint64
++ sys_exit(void)
++@@ -91,3 +92,31 @@ sys_uptime(void)
++   release(&tickslock);
++   return xticks;
++ }
+++
+++// set the trace mask for the current process
+++uint64
+++sys_trace(void)
+++{
+++  int mask;
+++  
+++  argint(0, &mask);
+++  myproc()->trace_mask = mask;
+++  return 0;
+++}
+++
+++uint64
+++sys_sysinfo(void)
+++{
+++  uint64 addr;
+++  struct sysinfo info;
+++  struct proc *p = myproc();
+++
+++  argaddr(0, &addr);
+++
+++  info.freemem = freemem();
+++  info.nproc = nproc();
+++
+++  if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
+++    return -1;
+++  return 0;
+++}
++diff --git a/time.txt b/time.txt
++new file mode 100644
++index 0000000..7ed6ff8
++--- /dev/null
+++++ b/time.txt
++@@ -0,0 +1 @@
+++5
++diff --git a/user/find.c b/user/find.c
++new file mode 100644
++index 0000000..707ad00
++--- /dev/null
+++++ b/user/find.c
++@@ -0,0 +1,99 @@
+++﻿#include "kernel/types.h" // Chứa các định nghĩa kiểu dữ liệu cơ bản
+++#include "kernel/stat.h"  // Chứa struct stat (thông tin file)
+++#include "user/user.h"    // Chứa các khai báo system call (open, read, write,...)
+++#include "kernel/fs.h"    // Chứa struct dirent (directory entry)
+++char* fmtname(char* path) {
+++  static char buf[DIRSIZ + 1];
+++  char* p;
+++
+++  // Tìm ký tự '/' cuối cùng
+++  for (p = path + strlen(path); p >= path && *p != '/'; p--);
+++  p++; // Di chuyển con trỏ đến sau dấu '/'
+++
+++  // Sao chép tên file vào buf
+++  if (strlen(p) >= DIRSIZ)
+++    return p;
+++  memmove(buf, p, strlen(p));
+++  buf[strlen(p)] = 0;
+++  return buf;
+++}
+++// Hàm này thực hiện logic đệ quy [cite: 231-248]
+++void find_recursive(char* path, char* filename) {
+++  char buf[512], * p;
+++  int fd;
+++  struct dirent de;
+++  struct stat st;
+++
+++  // 1. Mở đường dẫn và lấy file descriptor
+++  if ((fd = open(path, 0)) < 0) {
+++    fprintf(2, "find: cannot open %s\n", path);
+++    return;
+++  }
+++
+++  // 2. Lấy thông tin (stat) của file/thư mục
+++  if (fstat(fd, &st) < 0) {
+++    fprintf(2, "find: cannot stat %s\n", path);
+++    close(fd);
+++    return;
+++  }
+++
+++  // 3. Chỉ xử lý nếu là thư mục (T_DIR)
+++  if (st.type != T_DIR) {
+++    fprintf(2, "find: %s is not a directory\n", path);
+++    close(fd);
+++    return;
+++  }
+++
+++  // 4. Xây dựng đường dẫn cơ sở (ví dụ: "a/b" -> "a/b/")
+++  strcpy(buf, path);
+++  p = buf + strlen(buf);
+++  *p++ = '/'; // p bây giờ trỏ đến vị trí sau dấu '/'
+++
+++  // 5. Lặp qua tất cả các entry trong thư mục [cite: 234]
+++  while (read(fd, &de, sizeof(de)) == sizeof(de)) {
+++    if (de.inum == 0) // Entry không hợp lệ [cite: 239]
+++      continue;
+++
+++    // Bỏ qua '.' và '..' để tránh đệ quy vô hạn! [cite: 244]
+++    if (strcmp(de.name, ".") == 0 || strcmp(de.name, "..") == 0)
+++      continue;
+++
+++    // Nối tên entry vào đường dẫn: "a/b/" -> "a/b/entry_name"
+++    memmove(p, de.name, DIRSIZ);
+++    p[DIRSIZ] = 0; // Kết thúc chuỗi
+++
+++    // 6. Lấy stat của entry con (dùng stat, không phải fstat)
+++    if (stat(buf, &st) < 0) {
+++      printf("find: cannot stat %s\n", buf);
+++      continue;
+++    }
+++
+++    // 7. Quyết định: đệ quy hay so sánh
+++    if (st.type == T_DIR) {
+++      // Nếu là thư mục, gọi đệ quy [cite: 247]
+++      find_recursive(buf, filename);
+++    }
+++    else if (st.type == T_FILE) {
+++      // Nếu là file, so sánh tên [cite: 248]
+++      // Ở đây ta so sánh tên file (de.name) với filename
+++      if (strcmp(de.name, filename) == 0) {
+++        printf("%s\n", buf); // In ra đường dẫn đầy đủ
+++      }
+++    }
+++  }
+++
+++  // 8. Đóng file descriptor
+++  close(fd);
+++}
+++int main(int argc, char* argv[]) {
+++  // find cần 2 đối số: đường dẫn và tên file. argc sẽ là 3.
+++  if (argc != 3) {
+++    fprintf(2, "Usage: find <directory> <filename>\n");
+++    exit(1);
+++  }
+++
+++  // Bắt đầu tìm kiếm từ đường dẫn argv[1], tìm file tên argv[2]
+++  find_recursive(argv[1], argv[2]);
+++
+++  exit(0);
+++}
++diff --git a/user/find.c:Zone.Identifier b/user/find.c:Zone.Identifier
++new file mode 100644
++index 0000000..d6c1ec6
++Binary files /dev/null and b/user/find.c:Zone.Identifier differ
++diff --git a/user/pingpong.c b/user/pingpong.c
++new file mode 100644
++index 0000000..9090e64
++--- /dev/null
+++++ b/user/pingpong.c
++@@ -0,0 +1,55 @@
+++#include "kernel/types.h"
+++#include "kernel/stat.h"
+++#include "user/user.h"
+++
+++#define MESSAGE_SIZE 1
+++
+++int main(int argc, char *argv[]){
+++    int pid;
+++    char byte_buffer[MESSAGE_SIZE];
+++
+++    int p_pc[2]; //pipe for parent to child
+++    int p_cp[2]; //pipe for child to parent
+++
+++    //create pipes
+++    if(pipe(p_pc) < 0 || pipe(p_cp) < 0){
+++        fprintf(2, "Pipe creation failed\n");
+++        exit(1);
+++    }
+++
+++    pid = fork();
+++    if(pid > 0){ //parent process
+++        close(p_pc[0]);
+++        close(p_cp[1]);
+++
+++        byte_buffer[0] = 'p';
+++        write(p_pc[1], byte_buffer, MESSAGE_SIZE);
+++        close(p_pc[1]);
+++
+++        if (read(p_cp[0], byte_buffer, MESSAGE_SIZE) != MESSAGE_SIZE){
+++            fprintf(2, "Read from child failed\n");
+++            exit(1);
+++        }
+++
+++        printf("%d: received pong\n", getpid());
+++        wait(0);
+++        close(p_cp[0]);
+++        exit(0);
+++    }
+++    else { //child process
+++        close(p_pc[1]); 
+++        close(p_cp[0]);
+++
+++        if (read(p_pc[0], byte_buffer, MESSAGE_SIZE) != MESSAGE_SIZE){
+++            fprintf(2, "Read from parent failed\n");
+++            exit(1);
+++        }
+++        printf("%d: received ping\n", getpid());
+++        write(p_cp[1], byte_buffer, MESSAGE_SIZE);
+++
+++        close(p_pc[0]);
+++        close(p_cp[1]);
+++        exit(0);
+++    }
+++    exit(0);
+++}
++\ No newline at end of file
++diff --git a/user/primes.c b/user/primes.c
++new file mode 100644
++index 0000000..8c9d043
++--- /dev/null
+++++ b/user/primes.c
++@@ -0,0 +1,92 @@
+++#include "kernel/types.h"
+++#include "kernel/stat.h"
+++#include "user/user.h"
+++
+++static void primes(int leftfd) __attribute__((noreturn));
+++
+++static void
+++primes(int leftfd)
+++{
+++  int prime;
+++  if (read(leftfd, &prime, sizeof(prime)) != sizeof(prime)) {
+++    close(leftfd);
+++    exit(0);
+++  }
+++
+++  printf("prime %d\n", prime);
+++
+++  int right[2];
+++  if (pipe(right) < 0) {
+++    printf("primes: pipe failed\n");
+++    close(leftfd);
+++    exit(1);
+++  }
+++
+++  int pid = fork();
+++  if (pid < 0) {
+++    printf("primes: fork failed\n");
+++    close(leftfd);
+++    close(right[0]);
+++    close(right[1]);
+++    exit(1);
+++  }
+++
+++  if (pid == 0) {
+++    close(right[1]);
+++    close(leftfd);
+++    primes(right[0]);
+++  }
+++
+++  close(right[0]);
+++
+++  int val;
+++  while (read(leftfd, &val, sizeof(val)) == sizeof(val)) {
+++    if (val % prime != 0) {
+++      if (write(right[1], &val, sizeof(val)) != sizeof(val)) {
+++        printf("primes: write failed\n");
+++        break;
+++      }
+++    }
+++  }
+++
+++  close(leftfd);
+++  close(right[1]);
+++  wait(0);
+++  exit(0);
+++}
+++
+++int
+++main(int argc, char *argv[])
+++{
+++  int p[2];
+++  if (pipe(p) < 0) {
+++    printf("primes: pipe failed\n");
+++    exit(1);
+++  }
+++
+++  int pid = fork();
+++  if (pid < 0) {
+++    printf("primes: fork failed\n");
+++    close(p[0]);
+++    close(p[1]);
+++    exit(1);
+++  }
+++
+++  if (pid == 0) {
+++    close(p[1]);
+++    primes(p[0]);
+++  }
+++
+++  close(p[0]);
+++  for (int i = 2; i <= 280; i++) {
+++    if (write(p[1], &i, sizeof(i)) != sizeof(i)) {
+++      printf("primes: write failed\n");
+++      close(p[1]);
+++      wait(0);
+++      exit(1);
+++    }
+++  }
+++  close(p[1]);
+++  wait(0);
+++  exit(0);
+++}
++diff --git a/user/sleep.c b/user/sleep.c
++new file mode 100644
++index 0000000..fa4f09f
++--- /dev/null
+++++ b/user/sleep.c
++@@ -0,0 +1,12 @@
+++#include "kernel/types.h"
+++#include "kernel/stat.h"
+++#include "user/user.h"
+++
+++int main(int argc, char *argv[]) {
+++  if(argc != 2){
+++    fprintf(2, "Usage: sleep ticks\n");
+++    exit(1);
+++  }
+++  sleep(atoi(argv[1]));
+++  exit(0);
+++}
++\ No newline at end of file
++diff --git a/user/sysinfotest.c b/user/sysinfotest.c
++new file mode 100644
++index 0000000..a92d10a
++--- /dev/null
+++++ b/user/sysinfotest.c
++@@ -0,0 +1,153 @@
+++#include "kernel/types.h"
+++#include "kernel/riscv.h"
+++#include "kernel/sysinfo.h"
+++#include "user/user.h"
+++
+++
+++void
+++sinfo(struct sysinfo *info) {
+++  if (sysinfo(info) < 0) {
+++    printf("FAIL: sysinfo failed");
+++    exit(1);
+++  }
+++}
+++
+++//
+++// use sbrk() to count how many free physical memory pages there are.
+++//
+++int
+++countfree()
+++{
+++  uint64 sz0 = (uint64)sbrk(0);
+++  struct sysinfo info;
+++  int n = 0;
+++
+++  while(1){
+++    if((uint64)sbrk(PGSIZE) == 0xffffffffffffffff){
+++      break;
+++    }
+++    n += PGSIZE;
+++  }
+++  sinfo(&info);
+++  if (info.freemem != 0) {
+++    printf("FAIL: there is no free mem, but sysinfo.freemem=%ld\n",
+++      info.freemem);
+++    exit(1);
+++  }
+++  sbrk(-((uint64)sbrk(0) - sz0));
+++  return n;
+++}
+++
+++void
+++testmem() {
+++  struct sysinfo info;
+++  uint64 n = countfree();
+++  
+++  sinfo(&info);
+++
+++  if (info.freemem!= n) {
+++    printf("FAIL: free mem %ld (bytes) instead of %ld\n", info.freemem, n);
+++    exit(1);
+++  }
+++  
+++  if((uint64)sbrk(PGSIZE) == 0xffffffffffffffff){
+++    printf("sbrk failed");
+++    exit(1);
+++  }
+++
+++  sinfo(&info);
+++    
+++  if (info.freemem != n-PGSIZE) {
+++    printf("FAIL: free mem %ld (bytes) instead of %ld\n", n-PGSIZE, info.freemem);
+++    exit(1);
+++  }
+++  
+++  if((uint64)sbrk(-PGSIZE) == 0xffffffffffffffff){
+++    printf("sbrk failed");
+++    exit(1);
+++  }
+++
+++  sinfo(&info);
+++    
+++  if (info.freemem != n) {
+++    printf("FAIL: free mem %ld (bytes) instead of %ld\n", n, info.freemem);
+++    exit(1);
+++  }
+++}
+++
+++void
+++testcall() {
+++  struct sysinfo info;
+++  
+++  if (sysinfo(&info) < 0) {
+++    printf("FAIL: sysinfo failed\n");
+++    exit(1);
+++  }
+++
+++  if (sysinfo((struct sysinfo *) 0xeaeb0b5b00002f5e) !=  0xffffffffffffffff) {
+++    printf("FAIL: sysinfo succeeded with bad argument\n");
+++    exit(1);
+++  }
+++}
+++
+++void testproc() {
+++  struct sysinfo info;
+++  uint64 nproc;
+++  int status;
+++  int pid;
+++  
+++  sinfo(&info);
+++  nproc = info.nproc;
+++
+++  pid = fork();
+++  if(pid < 0){
+++    printf("sysinfotest: fork failed\n");
+++    exit(1);
+++  }
+++  if(pid == 0){
+++    sinfo(&info);
+++    if(info.nproc != nproc+1) {
+++      printf("sysinfotest: FAIL nproc is %ld instead of %ld\n", info.nproc, nproc+1);
+++      exit(1);
+++    }
+++    exit(0);
+++  }
+++  wait(&status);
+++  sinfo(&info);
+++  if(info.nproc != nproc) {
+++      printf("sysinfotest: FAIL nproc is %ld instead of %ld\n", info.nproc, nproc);
+++      exit(1);
+++  }
+++}
+++
+++void testbad() {
+++  int pid = fork();
+++  int xstatus;
+++  
+++  if(pid < 0){
+++    printf("sysinfotest: fork failed\n");
+++    exit(1);
+++  }
+++  if(pid == 0){
+++      sinfo(0x0);
+++      exit(0);
+++  }
+++  wait(&xstatus);
+++  if(xstatus == -1)  // kernel killed child?
+++    exit(0);
+++  else {
+++    printf("sysinfotest: testbad succeeded %d\n", xstatus);
+++    exit(xstatus);
+++  }
+++}
+++
+++int
+++main(int argc, char *argv[])
+++{
+++  printf("sysinfotest: start\n");
+++  testcall();
+++  testmem();
+++  testproc();
+++  printf("sysinfotest: OK\n");
+++  exit(0);
+++}
++diff --git a/user/trace.c b/user/trace.c
++new file mode 100644
++index 0000000..07901a8
++--- /dev/null
+++++ b/user/trace.c
++@@ -0,0 +1,29 @@
+++#include "kernel/types.h"
+++#include "kernel/stat.h"
+++#include "kernel/param.h"
+++#include "user/user.h"
+++
+++int main(int argc, char *argv[])
+++{
+++  int i;
+++  char *nargv[MAXARG];
+++
+++  if(argc < 3 || (argv[1][0] < '0' || argv[1][0] > '9')){
+++    fprintf(2, "Usage: trace mask command [args]\n");
+++    exit(1);
+++  }
+++
+++  if (trace(atoi(argv[1])) < 0) {
+++    fprintf(2, "%s: trace failed\n", argv[0]);
+++    exit(1);
+++  }
+++  
+++  for(i = 2; i < argc; i++){
+++    nargv[i-2] = argv[i];
+++  }
+++  nargv[i-2] = 0;
+++  
+++  exec(nargv[0], nargv);
+++  fprintf(2, "trace: exec failed\n");
+++  exit(1);
+++}
++diff --git a/user/uptime.c b/user/uptime.c
++new file mode 100644
++index 0000000..0788ac3
++--- /dev/null
+++++ b/user/uptime.c
++@@ -0,0 +1,8 @@
+++#include "kernel/types.h"
+++#include "kernel/stat.h"
+++#include "user/user.h"
+++
+++int main() {
+++  printf("uptime: %d\n", uptime());
+++  exit(0);
+++}
++\ No newline at end of file
++diff --git a/user/user.h b/user/user.h
++index f16fe27..7542da7 100644
++--- a/user/user.h
+++++ b/user/user.h
++@@ -1,4 +1,5 @@
++ struct stat;
+++struct sysinfo;
++ 
++ // system calls
++ int fork(void);
++@@ -22,6 +23,8 @@ int getpid(void);
++ char* sbrk(int);
++ int sleep(int);
++ int uptime(void);
+++int trace(int);
+++int sysinfo(struct sysinfo *);
++ 
++ // ulib.c
++ int stat(const char*, struct stat*);
++diff --git a/user/usys.pl b/user/usys.pl
++index 01e426e..bc109fd 100755
++--- a/user/usys.pl
+++++ b/user/usys.pl
++@@ -36,3 +36,5 @@ entry("getpid");
++ entry("sbrk");
++ entry("sleep");
++ entry("uptime");
+++entry("trace");
+++entry("sysinfo");
++diff --git a/user/xargs.c b/user/xargs.c
++new file mode 100644
++index 0000000..d71c304
++--- /dev/null
+++++ b/user/xargs.c
++@@ -0,0 +1,68 @@
+++#include "kernel/types.h"
+++#include "kernel/stat.h"
+++#include "user/user.h"
+++#include "kernel/param.h" // Chứa MAXARG (số lượng đối số tối đa)
+++int main(int argc, char *argv[]) {
+++  char *new_argv[MAXARG]; // Mảng chứa các đối số cho lệnh exec [cite: 275]
+++  char line_buf[512];     // Buffer để đọc từng dòng từ stdin
+++  int i;
+++  int arg_count = 0;      // Số lượng đối số cơ sở
+++
+++  // 1. Sao chép các đối số của xargs (trừ chính "xargs")
+++  // sang mảng new_argv [cite: 279-281]
+++  // Ví dụ: xargs echo hello
+++  // argc = 3, argv = {"xargs", "echo", "hello"}
+++  // new_argv sẽ là {"echo", "hello", ..., ...}
+++  for (i = 1; i < argc; i++) {
+++    new_argv[arg_count++] = argv[i];
+++  }
+++
+++  // 2. Vòng lặp đọc từng dòng từ stdin [cite: 285, 289]
+++  char c;
+++  int pos = 0;
+++  while (read(0, &c, 1) > 0) { // Đọc từng ký tự [cite: 285]
+++    if (c == '\n') { // Gặp ký tự xuống dòng, kết thúc 1 đối số [cite: 290]
+++      line_buf[pos] = '\0'; // Kết thúc chuỗi
+++
+++      // 3. Thêm đối số từ stdin vào mảng new_argv
+++      new_argv[arg_count] = line_buf;
+++      
+++      // 4. Đặt NULL ở cuối mảng đối số (theo yêu cầu của exec)
+++      new_argv[arg_count + 1] = 0;
+++
+++      // 5. Fork và Exec
+++      if (fork() == 0) {
+++        // Tiến trình con [cite: 291]
+++        exec(new_argv[0], new_argv); // [cite: 293]
+++        // Nếu exec thất bại, nó sẽ chạy tiếp xuống đây
+++        fprintf(2, "xargs: exec failed\n");
+++        exit(1);
+++      } else {
+++        // Tiến trình cha [cite: 295]
+++        wait(0); // Đợi con thực thi xong [cite: 296]
+++      }
+++
+++      // 6. Reset buffer dòng
+++      pos = 0;
+++    } else {
+++      // Nếu không phải '\n', tiếp tục thêm vào buffer
+++      line_buf[pos++] = c;
+++    }
+++  }
+++
+++  // Xử lý dòng cuối cùng nếu nó không kết thúc bằng '\n'
+++  if(pos > 0) {
+++      line_buf[pos] = '\0';
+++      new_argv[arg_count] = line_buf;
+++      new_argv[arg_count + 1] = 0;
+++      if (fork() == 0) {
+++        exec(new_argv[0], new_argv);
+++        fprintf(2, "xargs: exec failed\n");
+++        exit(1);
+++      } else {
+++        wait(0);
+++      }
+++  }
+++
+++  exit(0);
+++}
++\ No newline at end of file
++diff --git a/user/xargs.c:Zone.Identifier b/user/xargs.c:Zone.Identifier
++new file mode 100644
++index 0000000..d6c1ec6
++Binary files /dev/null and b/user/xargs.c:Zone.Identifier differ
 diff --git a/Makefile b/Makefile
 index 74e454f..2b5c7b2 100644
 --- a/Makefile
@@ -22,12 +905,12 @@ index 74e454f..2b5c7b2 100644
  UPROGS += \
 diff --git a/answers-syscall.txt b/answers-syscall.txt
 new file mode 100644
-index 0000000..45d4a48
+index 0000000..bce0aea
 --- /dev/null
 +++ b/answers-syscall.txt
 @@ -0,0 +1,3 @@
 +1. usertrap
-+2. 0x5 (SYS_read)
++2. 0x7 (SYS_read)
 +3. User mode (vì bit SPP trong sstatus là 0)
 \ No newline at end of file
 diff --git a/gradelib.py b/gradelib.py
