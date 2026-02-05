@@ -7,6 +7,8 @@
 #include "proc.h"
 #include "sysinfo.h"
 
+extern struct proc proc[];
+
 uint64
 sys_exit(void)
 {
@@ -119,4 +121,107 @@ sys_sysinfo(void)
   if(copyout(p->pagetable, addr, (char *)&info, sizeof(info)) < 0)
     return -1;
   return 0;
+}
+
+// Set priority for a process
+uint64
+sys_setpriority(void)
+{
+  int pid, priority;
+  struct proc *p;
+  
+  argint(0, &pid);
+  argint(1, &priority);
+  
+  if(priority < 0 || priority > 31)
+    return -1;
+  
+  // Find process and set priority
+  for(p = proc; p < &proc[NPROC]; p++){
+    acquire(&p->lock);
+    if(p->pid == pid){
+      p->priority = priority;
+      release(&p->lock);
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;  // Process not found
+}
+
+// Set scheduling policy (0=RR, 1=FCFS, 2=Priority)
+extern int sched_policy;
+
+uint64
+sys_setpolicy(void)
+{
+  int policy;
+  argint(0, &policy);
+  
+  if(policy < 0 || policy > 2)
+    return -1;
+  
+  sched_policy = policy;
+  return 0;
+}
+
+// Get current scheduling policy
+uint64
+sys_getpolicy(void)
+{
+  return sched_policy;
+}
+
+// Get process scheduling info
+uint64
+sys_getprocinfo(void)
+{
+  int pid;
+  uint64 addr;
+  struct proc *p;
+  struct proc *myp = myproc();
+  
+  argint(0, &pid);
+  argaddr(1, &addr);
+  
+  // Find process by PID
+  for(p = proc; p < &proc[NPROC]; p++){
+    acquire(&p->lock);
+    if(p->pid == pid){
+      // Create info struct on stack
+      struct {
+        int pid;
+        int priority;
+        uint64 ctime;
+        uint64 rtime;
+        uint64 wtime;
+        uint64 stime;
+        int num_scheduled;
+        char name[16];
+        int state;
+      } info;
+      
+      info.pid = p->pid;
+      info.priority = p->priority;
+      info.ctime = p->ctime;
+      info.rtime = p->rtime;
+      info.wtime = p->wtime;
+      info.stime = p->stime;
+      info.num_scheduled = p->num_scheduled;
+      info.state = p->state;
+      
+      // Copy name
+      for(int i = 0; i < 16; i++)
+        info.name[i] = p->name[i];
+      
+      release(&p->lock);
+      
+      // Copy to user space
+      if(copyout(myp->pagetable, addr, (char *)&info, sizeof(info)) < 0)
+        return -1;
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;  // Process not found
 }

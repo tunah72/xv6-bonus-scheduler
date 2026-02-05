@@ -103,6 +103,10 @@ extern uint64 sys_mkdir(void);
 extern uint64 sys_close(void);
 extern uint64 sys_trace(void);
 extern uint64 sys_sysinfo(void);
+extern uint64 sys_setpriority(void);
+extern uint64 sys_setpolicy(void);
+extern uint64 sys_getpolicy(void);
+extern uint64 sys_getprocinfo(void);
 
 // Syscall names for tracing
 static char *syscall_names[] = {
@@ -129,6 +133,10 @@ static char *syscall_names[] = {
 [SYS_close]   "close",
 [SYS_trace]   "trace",
 [SYS_sysinfo] "sysinfo",
+[SYS_setpriority] "setpriority",
+[SYS_setpolicy] "setpolicy",
+[SYS_getpolicy] "getpolicy",
+[SYS_getprocinfo] "getprocinfo",
 };
 
 // An array mapping syscall numbers from syscall.h
@@ -157,6 +165,10 @@ static uint64 (*syscalls[])(void) = {
 [SYS_close]   sys_close,
 [SYS_trace]   sys_trace,
 [SYS_sysinfo] sys_sysinfo,
+[SYS_setpriority] sys_setpriority,
+[SYS_setpolicy] sys_setpolicy,
+[SYS_getpolicy] sys_getpolicy,
+[SYS_getprocinfo] sys_getprocinfo,
 };
 
 void

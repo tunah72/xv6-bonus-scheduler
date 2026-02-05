@@ -105,4 +105,12 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  
+  // Scheduling fields
+  int priority;                // Priority level (0-31, higher = more priority)
+  uint64 ctime;                // Creation time (ticks)
+  uint64 rtime;                // Total running time (ticks)
+  uint64 wtime;                // Total waiting time (ticks)  
+  uint64 stime;                // Last scheduled time (ticks)
+  int num_scheduled;           // Number of times scheduled
 };

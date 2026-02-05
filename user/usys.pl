@@ -38,3 +38,7 @@ entry("sleep");
 entry("uptime");
 entry("trace");
 entry("sysinfo");
+entry("setpriority");
+entry("setpolicy");
+entry("getpolicy");
+entry("getprocinfo");

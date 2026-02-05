@@ -22,3 +22,7 @@
 #define SYS_close  21
 #define SYS_trace  22
 #define SYS_sysinfo 23
+#define SYS_setpriority 24
+#define SYS_setpolicy   25
+#define SYS_getpolicy   26
+#define SYS_getprocinfo 27

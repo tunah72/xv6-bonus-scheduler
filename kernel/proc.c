@@ -15,6 +15,10 @@ struct proc *initproc;
 int nextpid = 1;
 struct spinlock pid_lock;
 
+// Scheduling policy: 0=Round Robin, 1=FCFS, 2=Priority
+int sched_policy = 0;
+extern uint ticks;
+
 extern void forkret(void);
 static void freeproc(struct proc *p);
 
@@ -145,6 +149,14 @@ found:
   memset(&p->context, 0, sizeof(p->context));
   p->context.ra = (uint64)forkret;
   p->context.sp = p->kstack + PGSIZE;
+
+  // Initialize scheduling fields
+  p->priority = 10;     // Default priority (mid-range)
+  p->ctime = ticks;     // Creation time
+  p->rtime = 0;         // Running time
+  p->wtime = 0;         // Waiting time
+  p->stime = ticks;     // Last scheduled time
+  p->num_scheduled = 0; // Schedule count
 
   return p;
 }
@@ -445,6 +457,7 @@ void
 scheduler(void)
 {
   struct proc *p;
+  struct proc *selected;
   struct cpu *c = mycpu();
 
   c->proc = 0;
@@ -454,25 +467,69 @@ scheduler(void)
     // processes are waiting.
     intr_on();
 
-    int found = 0;
-    for(p = proc; p < &proc[NPROC]; p++) {
-      acquire(&p->lock);
-      if(p->state == RUNNABLE) {
-        // Switch to chosen process.  It is the process's job
-        // to release its lock and then reacquire it
-        // before jumping back to us.
-        p->state = RUNNING;
-        c->proc = p;
-        swtch(&c->context, &p->context);
-
-        // Process is done running for now.
-        // It should have changed its p->state before coming back.
-        c->proc = 0;
-        found = 1;
+    selected = 0;
+    
+    // Select process based on scheduling policy
+    if(sched_policy == 0) {
+      // Round Robin: select first RUNNABLE process
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE) {
+          selected = p;
+          break;
+        }
+        release(&p->lock);
       }
-      release(&p->lock);
+    } else if(sched_policy == 1) {
+      // FCFS: select process with earliest creation time
+      uint64 min_ctime = ~0ULL;
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE) {
+          if(p->ctime < min_ctime) {
+            if(selected) release(&selected->lock);
+            min_ctime = p->ctime;
+            selected = p;
+          } else {
+            release(&p->lock);
+          }
+        } else {
+          release(&p->lock);
+        }
+      }
+    } else if(sched_policy == 2) {
+      // Priority: select process with highest priority
+      int max_priority = -1;
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE) {
+          if(p->priority > max_priority) {
+            if(selected) release(&selected->lock);
+            max_priority = p->priority;
+            selected = p;
+          } else {
+            release(&p->lock);
+          }
+        } else {
+          release(&p->lock);
+        }
+      }
     }
-    if(found == 0) {
+
+    if(selected) {
+      // Track scheduling metrics
+      selected->num_scheduled++;
+      selected->stime = ticks;
+      
+      // Switch to chosen process
+      selected->state = RUNNING;
+      c->proc = selected;
+      swtch(&c->context, &selected->context);
+      
+      // Process is done running for now.
+      c->proc = 0;
+      release(&selected->lock);
+    } else {
       // nothing to run; stop running on this core until an interrupt.
       intr_on();
       asm volatile("wfi");

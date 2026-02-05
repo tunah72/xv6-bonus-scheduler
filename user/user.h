@@ -1,5 +1,6 @@
 struct stat;
 struct sysinfo;
+struct procinfo;
 
 // system calls
 int fork(void);
@@ -25,6 +26,10 @@ int sleep(int);
 int uptime(void);
 int trace(int);
 int sysinfo(struct sysinfo *);
+int setpriority(int pid, int priority);
+int setpolicy(int policy);
+int getpolicy(void);
+int getprocinfo(int pid, struct procinfo *info);
 
 // ulib.c
 int stat(const char*, struct stat*);
