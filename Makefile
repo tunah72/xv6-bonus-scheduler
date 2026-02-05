@@ -202,6 +202,7 @@ UPROGS=\
 	$U/_xargs\
 	$U/_sleep\
 	$U/_uptime\
+	$U/_scheduler\
 
 ifeq ($(LAB),syscall)
 UPROGS += \
